@@ -50,16 +50,16 @@ def list_bookmarks(ctx, binary_name, bm_type, offset, limit):
 @click.argument("address")
 @click.option("-t", "--type", "bm_type", default="Note", help="Bookmark type.")
 @click.option("-c", "--category", default="", help="Category.")
-@click.option("--comment", default="", help="Comment.")
+@click.option("--comment", "comment_text", default="", help="Comment.")
 @click.pass_context
-def add_bookmark(ctx, binary_name, address, bm_type, category, comment_text=None):
+def add_bookmark(ctx, binary_name, address, bm_type, category, comment_text):
     """Add a bookmark at an address."""
     client = PyGhidraMcpClient(host=ctx.obj["HOST"], port=ctx.obj["PORT"])
 
     async def run():
         async with client:
             result = await client.add_bookmark(
-                binary_name, address, bookmark_type=bm_type, category=category, comment=comment_text or "",
+                binary_name, address, bookmark_type=bm_type, category=category, comment=comment_text,
             )
             format_output(result, ctx.obj["OUTPUT_FORMAT"], ctx.obj["VERBOSE"])
 

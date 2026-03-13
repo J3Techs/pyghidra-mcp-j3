@@ -271,7 +271,8 @@ class ByteSearchResult(BaseModel):
 
     pattern: str = Field(..., description="The hex pattern that was searched for.")
     matches: list[ByteSearchMatch] = Field(..., description="List of matching addresses.")
-    total: int = Field(..., description="Total number of matches found.")
+    total: int = Field(..., description="Number of matches returned.")
+    truncated: bool = Field(False, description="True if more matches exist beyond the returned set.")
 
 
 class BasicBlockInfo(BaseModel):

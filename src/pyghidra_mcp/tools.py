@@ -903,9 +903,15 @@ class GhidraTools:
         monitor = ConsoleTaskMonitor()
 
         matches: list[ByteSearchMatch] = []
+        truncated = False
         addr = mem.findBytes(start_addr, end_addr, j_bytes, j_mask, True, monitor)
-        while addr is not None and len(matches) < max_results:
-            matches.append(ByteSearchMatch(address=str(addr)))
+        while addr is not None:
+            if len(matches) < max_results:
+                matches.append(ByteSearchMatch(address=str(addr)))
+            else:
+                # We found at least one more beyond the limit
+                truncated = True
+                break
             # Search from next byte
             next_addr = addr.add(1)
             if next_addr.compareTo(end_addr) > 0:
@@ -913,7 +919,8 @@ class GhidraTools:
             addr = mem.findBytes(next_addr, end_addr, j_bytes, j_mask, True, monitor)
 
         return ByteSearchResult(
-            pattern=hex_pattern, matches=matches, total=len(matches)
+            pattern=hex_pattern, matches=matches, total=len(matches),
+            truncated=truncated,
         )
 
     @handle_exceptions
@@ -1355,7 +1362,8 @@ class GhidraTools:
         func = self.find_function(name_or_address)
         dtm = self.program.getDataTypeManager()
 
-        sig = FunctionSignatureParser.parse(None, prototype)
+        parser = FunctionSignatureParser(dtm, None)
+        sig = parser.parse(func.getSignature(), prototype)
 
         tid = self.program.startTransaction("Set function prototype")
         try:
@@ -1601,6 +1609,8 @@ class GhidraTools:
                 from ghidra.app.util.cparser import CParser
                 parser = CParser(dtm)
                 parsed_dt = parser.parse(c_text)
+                # CParser creates in root category; move to correct category
+                parsed_dt.setCategoryPath(cat_path)
                 dtm.addDataType(parsed_dt, DataTypeConflictHandler.REPLACE_HANDLER)
             else:
                 struct_dt = StructureDataType(cat_path, struct_name, size)
@@ -1634,6 +1644,7 @@ class GhidraTools:
 
         dtm = self.program.getDataTypeManager()
         struct_name = dt.getName()
+        original_cat_path = dt.getCategoryPath()
 
         tid = self.program.startTransaction("Modify struct")
         try:
@@ -1641,6 +1652,8 @@ class GhidraTools:
             from ghidra.app.util.cparser import CParser
             parser = CParser(dtm)
             parsed_dt = parser.parse(c_text)
+            # Preserve original category so we replace in-place, not in root
+            parsed_dt.setCategoryPath(original_cat_path)
             dtm.addDataType(parsed_dt, DataTypeConflictHandler.REPLACE_HANDLER)
             self.program.endTransaction(tid, True)
         except Exception as e:
