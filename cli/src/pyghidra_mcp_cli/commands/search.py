@@ -153,3 +153,40 @@ def strings(ctx: click.Context, binary_name: str, query: str, limit: int) -> Non
         run_async(run())
     except (asyncio.exceptions.CancelledError, Exception) as e:
         handle_command_error(e, ctx)
+
+
+@search.command(name="bytes")
+@binary_option
+@click.argument("hex_pattern")
+@click.option("-l", "--limit", type=int, default=100, help="Maximum matches to return.")
+@click.option("--start", default=None, help="Start address for search range.")
+@click.option("--end", default=None, help="End address for search range.")
+@click.pass_context
+def search_bytes_cmd(ctx: click.Context, binary_name: str, hex_pattern: str,
+                     limit: int, start: str | None, end: str | None) -> None:
+    """Search for a hex byte pattern (supports ?? wildcards).
+
+    Example: pyghidra-mcp-cli search bytes -b mybin "48 89 5C ?? 08"
+    """
+
+    client = PyGhidraMcpClient(
+        host=ctx.obj["HOST"],
+        port=ctx.obj["PORT"],
+    )
+
+    async def run():
+        async with client:
+            result = await client.search_bytes(
+                binary_name, hex_pattern, max_results=limit,
+                address_range_start=start, address_range_end=end,
+            )
+            format_output(result, ctx.obj["OUTPUT_FORMAT"], ctx.obj["VERBOSE"])
+
+    import asyncio
+
+    try:
+        from ..utils import run_async
+
+        run_async(run())
+    except (asyncio.exceptions.CancelledError, Exception) as e:
+        handle_command_error(e, ctx)

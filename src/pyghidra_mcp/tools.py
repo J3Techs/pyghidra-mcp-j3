@@ -11,20 +11,41 @@ from ghidrecomp.callgraph import gen_callgraph
 from jpype import JByte
 
 from pyghidra_mcp.models import (
+    BasicBlockInfo,
+    BasicBlocksResult,
+    BookmarkInfo,
+    BookmarkListResult,
+    ByteSearchMatch,
+    ByteSearchResult,
     BytesReadResult,
     CallGraphDirection,
     CallGraphDisplayType,
     CallGraphResult,
     CodeSearchResult,
     CodeSearchResults,
+    CommentType,
     CrossReferenceInfo,
+    DataTypeFieldInfo,
+    DataTypeInfo,
+    DataTypeListItem,
+    DataTypeListResult,
     DecompiledFunction,
+    EnumValueInfo,
     ExportInfo,
+    FunctionInfo,
+    FunctionListItem,
+    FunctionListResult,
     ImportInfo,
+    MutationResult,
+    ParameterInfo,
+    PatchInstructionResult,
     SearchMode,
+    SegmentInfo,
+    SegmentListResult,
     StringInfo,
     StringSearchResult,
     SymbolInfo,
+    WriteBytesResult,
 )
 
 if typing.TYPE_CHECKING:
@@ -714,4 +735,951 @@ class GhidraTools:
             display_type=cg_display_type,
             graph=selected_graph_content,
             mermaid_url=mermaid_url,
+        )
+
+    # -----------------------------------------------------------------------
+    # Tier 1a — Read tools (no transactions)
+    # -----------------------------------------------------------------------
+
+    @handle_exceptions
+    def list_functions(
+        self,
+        query: str | None = None,
+        match_mode: str = "substring",
+        offset: int = 0,
+        limit: int = 100,
+        include_thunks: bool = False,
+        include_externals: bool = False,
+    ) -> FunctionListResult:
+        """List functions with optional filtering and pagination.
+
+        Args:
+            query: Filter string (name substring, wildcard with *, or regex).
+            match_mode: One of 'substring', 'wildcard', 'regex'.
+            offset: Number of results to skip.
+            limit: Maximum results to return.
+            include_thunks: Include thunk functions.
+            include_externals: Include external functions.
+        """
+        fm = self.program.getFunctionManager()
+        functions = fm.getFunctions(True)
+
+        compiled_re = None
+        if query:
+            if match_mode == "wildcard":
+                pattern = re.escape(query).replace(r"\*", ".*").replace(r"\?", ".")
+                compiled_re = re.compile(pattern, re.IGNORECASE)
+            elif match_mode == "regex":
+                compiled_re = re.compile(query, re.IGNORECASE)
+            # substring handled inline
+
+        results: list[FunctionListItem] = []
+        total = 0
+        for func in functions:
+            if not include_externals and func.isExternal():
+                continue
+            if not include_thunks and func.isThunk():
+                continue
+
+            name = func.getSymbol().getName(True)
+            if query:
+                if compiled_re:
+                    if not compiled_re.search(name):
+                        continue
+                else:
+                    if query.lower() not in name.lower():
+                        continue
+
+            if total >= offset and len(results) < limit:
+                body = func.getBody()
+                size = int(body.getNumAddresses()) if body else 0
+                results.append(
+                    FunctionListItem(
+                        name=name,
+                        address=str(func.getEntryPoint()),
+                        size=size,
+                    )
+                )
+            total += 1
+
+        return FunctionListResult(
+            functions=results, total=total, offset=offset, limit=limit
+        )
+
+    @handle_exceptions
+    def get_function_info(self, name_or_address: str) -> FunctionInfo:
+        """Return detailed information about a single function."""
+        func = self.find_function(name_or_address)
+
+        params = []
+        for p in func.getParameters():
+            params.append(
+                ParameterInfo(
+                    name=p.getName(),
+                    data_type=str(p.getDataType()),
+                    ordinal=int(p.getOrdinal()),
+                    storage=str(p.getVariableStorage()),
+                )
+            )
+
+        # Caller / callee counts
+        caller_count = len(set(func.getCallingFunctions(None)))
+        callee_count = len(set(func.getCalledFunctions(None)))
+
+        body = func.getBody()
+        size = int(body.getNumAddresses()) if body else 0
+
+        return FunctionInfo(
+            name=func.getSymbol().getName(True),
+            entry_address=str(func.getEntryPoint()),
+            size=size,
+            signature=str(func.getSignature()),
+            calling_convention=str(func.getCallingConventionName()) if func.getCallingConventionName() else None,
+            return_type=str(func.getReturnType()),
+            parameters=params,
+            is_thunk=bool(func.isThunk()),
+            is_external=bool(func.isExternal()),
+            caller_count=caller_count,
+            callee_count=callee_count,
+            namespace=str(func.getParentNamespace()),
+        )
+
+    @handle_exceptions
+    def search_bytes(
+        self,
+        hex_pattern: str,
+        max_results: int = 100,
+        address_range_start: str | None = None,
+        address_range_end: str | None = None,
+    ) -> ByteSearchResult:
+        """Search for a hex byte pattern with optional ?? wildcards.
+
+        Args:
+            hex_pattern: Hex string, e.g. "48 89 5c ?? 08" or "488B05".
+            max_results: Maximum number of matches to return.
+            address_range_start: Optional start address to limit search.
+            address_range_end: Optional end address to limit search.
+        """
+        # Normalize: remove spaces, uppercase
+        clean = hex_pattern.replace(" ", "").upper()
+        if len(clean) % 2 != 0:
+            raise ValueError("Hex pattern must have even number of hex characters.")
+
+        # Build byte array and mask array
+        search_bytes = []
+        mask_bytes = []
+        for i in range(0, len(clean), 2):
+            pair = clean[i : i + 2]
+            if pair == "??" or pair == "..":
+                search_bytes.append(0)
+                mask_bytes.append(0)  # 0 = don't care
+            else:
+                search_bytes.append(int(pair, 16))
+                mask_bytes.append(0xFF)  # must match
+
+        from jpype import JByte
+
+        j_bytes = JByte[len(search_bytes)]  # type: ignore
+        j_mask = JByte[len(mask_bytes)]  # type: ignore
+        for i, (b, m) in enumerate(zip(search_bytes, mask_bytes)):
+            j_bytes[i] = JByte(b if b < 128 else b - 256)  # type: ignore
+            j_mask[i] = JByte(m if m < 128 else m - 256)  # type: ignore
+
+        mem = self.program.getMemory()
+        af = self.program.getAddressFactory()
+
+        # Determine search range
+        if address_range_start:
+            start_addr = af.getAddress(address_range_start.replace("0x", ""))
+        else:
+            start_addr = mem.getMinAddress()
+
+        if address_range_end:
+            end_addr = af.getAddress(address_range_end.replace("0x", ""))
+        else:
+            end_addr = mem.getMaxAddress()
+
+        from ghidra.util.task import ConsoleTaskMonitor
+        monitor = ConsoleTaskMonitor()
+
+        matches: list[ByteSearchMatch] = []
+        addr = mem.findBytes(start_addr, end_addr, j_bytes, j_mask, True, monitor)
+        while addr is not None and len(matches) < max_results:
+            matches.append(ByteSearchMatch(address=str(addr)))
+            # Search from next byte
+            next_addr = addr.add(1)
+            if next_addr.compareTo(end_addr) > 0:
+                break
+            addr = mem.findBytes(next_addr, end_addr, j_bytes, j_mask, True, monitor)
+
+        return ByteSearchResult(
+            pattern=hex_pattern, matches=matches, total=len(matches)
+        )
+
+    @handle_exceptions
+    def get_basic_blocks(self, name_or_address: str) -> BasicBlocksResult:
+        """Return CFG basic blocks for a function."""
+        from ghidra.program.model.block import BasicBlockModel
+        from ghidra.util.task import ConsoleTaskMonitor
+
+        func = self.find_function(name_or_address)
+        monitor = ConsoleTaskMonitor()
+        bbm = BasicBlockModel(self.program)
+        body = func.getBody()
+
+        blocks: list[BasicBlockInfo] = []
+        block_iter = bbm.getCodeBlocksContaining(body, monitor)
+        while block_iter.hasNext():
+            block = block_iter.next()
+            start = str(block.getMinAddress())
+            end = str(block.getMaxAddress())
+            size = int(block.getNumAddresses())
+
+            succs = []
+            succ_iter = block.getDestinations(monitor)
+            while succ_iter.hasNext():
+                ref = succ_iter.next()
+                dest = ref.getDestinationBlock()
+                if dest is not None:
+                    succs.append(str(dest.getMinAddress()))
+
+            preds = []
+            pred_iter = block.getSources(monitor)
+            while pred_iter.hasNext():
+                ref = pred_iter.next()
+                src = ref.getSourceBlock()
+                if src is not None:
+                    preds.append(str(src.getMinAddress()))
+
+            blocks.append(
+                BasicBlockInfo(
+                    start=start,
+                    end=end,
+                    size=size,
+                    successors=succs,
+                    predecessors=preds,
+                )
+            )
+
+        return BasicBlocksResult(
+            function_name=func.getSymbol().getName(True),
+            entry_address=str(func.getEntryPoint()),
+            blocks=blocks,
+            total_blocks=len(blocks),
+        )
+
+    @handle_exceptions
+    def list_segments(self) -> SegmentListResult:
+        """Return the memory map (segments/blocks)."""
+        mem = self.program.getMemory()
+        segments: list[SegmentInfo] = []
+        for block in mem.getBlocks():
+            segments.append(
+                SegmentInfo(
+                    name=block.getName(),
+                    start=str(block.getStart()),
+                    end=str(block.getEnd()),
+                    size=int(block.getSize()),
+                    read=bool(block.isRead()),
+                    write=bool(block.isWrite()),
+                    execute=bool(block.isExecute()),
+                    initialized=bool(block.isInitialized()),
+                )
+            )
+        return SegmentListResult(segments=segments)
+
+    @handle_exceptions
+    def list_data_types(
+        self,
+        query: str | None = None,
+        category: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> DataTypeListResult:
+        """List data types, filtered by name and/or category."""
+        dtm = self.program.getDataTypeManager()
+        all_types = dtm.getAllDataTypes()
+
+        results: list[DataTypeListItem] = []
+        total = 0
+        for dt in all_types:
+            name = dt.getName()
+            cat_path = str(dt.getCategoryPath()) if dt.getCategoryPath() else "/"
+
+            if query and query.lower() not in name.lower():
+                continue
+            if category and category.lower() not in cat_path.lower():
+                continue
+
+            if total >= offset and len(results) < limit:
+                kind = type(dt).__name__.replace("DataType", "").replace("DB", "")
+                results.append(
+                    DataTypeListItem(
+                        name=name,
+                        category=cat_path,
+                        kind=kind,
+                        size=int(dt.getLength()) if dt.getLength() >= 0 else -1,
+                    )
+                )
+            total += 1
+
+        return DataTypeListResult(data_types=results, total=total)
+
+    def _resolve_data_type(self, type_name: str):
+        """Resolve a data type by name using 3-step lookup: exact, by path, search."""
+        dtm = self.program.getDataTypeManager()
+
+        # 1. Try as category path
+        from ghidra.program.model.data import DataTypePath
+        try:
+            dt = dtm.getDataType(DataTypePath(type_name))
+            if dt is not None:
+                return dt
+        except Exception:
+            pass
+
+        # 2. Search all data types by name
+        matches = []
+        for dt in dtm.getAllDataTypes():
+            if dt.getName() == type_name:
+                matches.append(dt)
+            elif dt.getName().lower() == type_name.lower():
+                matches.append(dt)
+
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            # Prefer exact case match
+            exact = [m for m in matches if m.getName() == type_name]
+            if len(exact) == 1:
+                return exact[0]
+            return matches[0]
+
+        # 3. Try parsing as a C type
+        from ghidra.app.util.cparser import CParser
+        try:
+            parser = CParser(dtm)
+            dt = parser.parse(type_name + ";")
+            if dt is not None:
+                return dt
+        except Exception:
+            pass
+
+        raise ValueError(f"Data type '{type_name}' not found.")
+
+    @handle_exceptions
+    def get_data_type(self, type_name: str) -> DataTypeInfo:
+        """Get detailed info about a specific data type."""
+        from ghidra.program.model.data import (
+            Composite,
+            Enum,
+            TypeDef,
+        )
+
+        dt = self._resolve_data_type(type_name)
+        kind = type(dt).__name__.replace("DataType", "").replace("DB", "")
+
+        fields = None
+        enum_values = None
+        typedef_base = None
+
+        if isinstance(dt, Composite):
+            fields = []
+            for i in range(dt.getNumComponents()):
+                comp = dt.getComponent(i)
+                fields.append(
+                    DataTypeFieldInfo(
+                        name=comp.getFieldName(),
+                        data_type=str(comp.getDataType()),
+                        offset=int(comp.getOffset()),
+                        size=int(comp.getLength()),
+                        comment=comp.getComment(),
+                    )
+                )
+        elif isinstance(dt, Enum):
+            enum_values = []
+            for name in dt.getNames():
+                enum_values.append(
+                    EnumValueInfo(name=name, value=int(dt.getValue(name)))
+                )
+        elif isinstance(dt, TypeDef):
+            typedef_base = str(dt.getBaseDataType())
+
+        return DataTypeInfo(
+            name=dt.getName(),
+            category=str(dt.getCategoryPath()) if dt.getCategoryPath() else "/",
+            kind=kind,
+            size=int(dt.getLength()) if dt.getLength() >= 0 else -1,
+            description=dt.getDescription() if dt.getDescription() else None,
+            fields=fields,
+            enum_values=enum_values,
+            typedef_base=typedef_base,
+        )
+
+    @handle_exceptions
+    def list_bookmarks(
+        self,
+        bookmark_type: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> BookmarkListResult:
+        """List bookmarks, optionally filtered by type."""
+        bm = self.program.getBookmarkManager()
+
+        if bookmark_type:
+            bookmarks_iter = bm.getBookmarksIterator(bookmark_type)
+        else:
+            bookmarks_iter = bm.getBookmarksIterator()
+
+        bookmarks: list[BookmarkInfo] = []
+        total = 0
+        for bookmark in bookmarks_iter:
+            if total >= offset and len(bookmarks) < limit:
+                bookmarks.append(
+                    BookmarkInfo(
+                        address=str(bookmark.getAddress()),
+                        type=bookmark.getTypeString(),
+                        category=bookmark.getCategory() or "",
+                        comment=bookmark.getComment() or "",
+                    )
+                )
+            total += 1
+
+        return BookmarkListResult(bookmarks=bookmarks, total=total)
+
+    @handle_exceptions
+    def add_bookmark(
+        self,
+        address: str,
+        bookmark_type: str = "Note",
+        category: str = "",
+        comment: str = "",
+    ) -> MutationResult:
+        """Add a bookmark at an address."""
+        af = self.program.getAddressFactory()
+        addr = af.getAddress(address.replace("0x", ""))
+        if addr is None:
+            raise ValueError(f"Invalid address: {address}")
+
+        bm = self.program.getBookmarkManager()
+        tid = self.program.startTransaction("Add bookmark")
+        try:
+            bm.setBookmark(addr, bookmark_type, category, comment)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(success=True, message=f"Bookmark added at {addr}")
+
+    @handle_exceptions
+    def delete_bookmark(self, address: str, bookmark_type: str = "Note", category: str = "") -> MutationResult:
+        """Delete a bookmark at an address."""
+        af = self.program.getAddressFactory()
+        addr = af.getAddress(address.replace("0x", ""))
+        if addr is None:
+            raise ValueError(f"Invalid address: {address}")
+
+        bm = self.program.getBookmarkManager()
+        bookmark = bm.getBookmark(addr, bookmark_type, category)
+        if bookmark is None:
+            raise ValueError(f"No bookmark of type '{bookmark_type}' category '{category}' at {address}")
+
+        tid = self.program.startTransaction("Delete bookmark")
+        try:
+            bm.removeBookmark(bookmark)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(success=True, message=f"Bookmark deleted at {addr}")
+
+    # -----------------------------------------------------------------------
+    # Tier 1b — Write tools (transactions required)
+    # -----------------------------------------------------------------------
+
+    @handle_exceptions
+    def rename_function(self, name_or_address: str, new_name: str) -> MutationResult:
+        """Rename a function. Supports namespace::name syntax for new_name."""
+        from ghidra.program.model.symbol import SourceType
+
+        func = self.find_function(name_or_address)
+        old_name = func.getSymbol().getName(True)
+
+        tid = self.program.startTransaction("Rename function")
+        try:
+            # Handle namespace syntax (e.g. "MyClass::myFunc")
+            if "::" in new_name:
+                parts = new_name.rsplit("::", 1)
+                ns_name = parts[0]
+                func_name = parts[1]
+
+                st = self.program.getSymbolTable()
+                ns = st.getNamespace(ns_name, None)
+                if ns is None:
+                    ns = st.createNameSpace(
+                        None, ns_name, SourceType.USER_DEFINED
+                    )
+                func.setParentNamespace(ns)
+                func.setName(func_name, SourceType.USER_DEFINED)
+            else:
+                func.setName(new_name, SourceType.USER_DEFINED)
+
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True, message=f"Renamed '{old_name}' → '{new_name}'"
+        )
+
+    @handle_exceptions
+    def rename_variable(
+        self, function_name_or_address: str, old_var_name: str, new_var_name: str
+    ) -> MutationResult:
+        """Rename a local variable or parameter by decompiling and finding the HighSymbol."""
+        from ghidra.app.decompiler import DecompileResults
+        from ghidra.program.model.pcode import HighFunctionDBUtil
+        from ghidra.program.model.symbol import SourceType
+        from ghidra.util.task import ConsoleTaskMonitor
+
+        func = self.find_function(function_name_or_address)
+        monitor = ConsoleTaskMonitor()
+        result: DecompileResults = self.decompiler.decompileFunction(func, 0, monitor)
+
+        if result.getErrorMessage() != "":
+            raise ValueError(f"Decompile failed: {result.getErrorMessage()}")
+
+        high_func = result.getHighFunction()
+        if high_func is None:
+            raise ValueError("Could not obtain high function from decompilation.")
+
+        # Find the symbol
+        lsm = high_func.getLocalSymbolMap()
+        target_sym = None
+        for sym in lsm.getSymbols():
+            if sym.getName() == old_var_name:
+                target_sym = sym
+                break
+
+        if target_sym is None:
+            available = [sym.getName() for sym in lsm.getSymbols()]
+            raise ValueError(
+                f"Variable '{old_var_name}' not found. Available: {available}"
+            )
+
+        tid = self.program.startTransaction("Rename variable")
+        try:
+            HighFunctionDBUtil.updateDBVariable(
+                target_sym, new_var_name, None, SourceType.USER_DEFINED
+            )
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True,
+            message=f"Renamed variable '{old_var_name}' → '{new_var_name}' in {func.getSymbol().getName(True)}",
+        )
+
+    @handle_exceptions
+    def set_comment(
+        self,
+        address: str,
+        comment: str,
+        comment_type: CommentType = CommentType.EOL,
+        function_comment: bool = False,
+    ) -> MutationResult:
+        """Set a comment at an address or on a function.
+
+        Args:
+            address: Address or function name/address (for function plate comment).
+            comment: The comment text.
+            comment_type: EOL, PRE, POST, PLATE, or REPEATABLE.
+            function_comment: If True, set as function-level plate comment.
+        """
+        from ghidra.program.model.listing import CodeUnit
+
+        comment_type_map = {
+            CommentType.EOL: CodeUnit.EOL_COMMENT,
+            CommentType.PRE: CodeUnit.PRE_COMMENT,
+            CommentType.POST: CodeUnit.POST_COMMENT,
+            CommentType.PLATE: CodeUnit.PLATE_COMMENT,
+            CommentType.REPEATABLE: CodeUnit.REPEATABLE_COMMENT,
+        }
+
+        tid = self.program.startTransaction("Set comment")
+        try:
+            if function_comment:
+                func = self.find_function(address)
+                func.setComment(comment)
+            else:
+                af = self.program.getAddressFactory()
+                addr = af.getAddress(address.replace("0x", ""))
+                if addr is None:
+                    raise ValueError(f"Invalid address: {address}")
+
+                listing = self.program.getListing()
+                cu = listing.getCodeUnitAt(addr)
+                if cu is None:
+                    cu = listing.getCodeUnitContaining(addr)
+                if cu is None:
+                    raise ValueError(f"No code unit at address {address}")
+
+                cu.setComment(comment_type_map[comment_type], comment)
+
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(success=True, message=f"Comment set at {address}")
+
+    @handle_exceptions
+    def set_function_prototype(
+        self, name_or_address: str, prototype: str
+    ) -> MutationResult:
+        """Set a function's signature from a C-style prototype string.
+
+        Args:
+            name_or_address: Function to modify.
+            prototype: C prototype, e.g. "int main(int argc, char **argv)".
+        """
+        from ghidra.app.cmd.function import ApplyFunctionSignatureCmd
+        from ghidra.app.util.parser import FunctionSignatureParser
+        from ghidra.program.model.symbol import SourceType
+
+        func = self.find_function(name_or_address)
+        dtm = self.program.getDataTypeManager()
+
+        sig = FunctionSignatureParser.parse(None, prototype)
+
+        tid = self.program.startTransaction("Set function prototype")
+        try:
+            cmd = ApplyFunctionSignatureCmd(
+                func.getEntryPoint(), sig, SourceType.USER_DEFINED
+            )
+            cmd.applyTo(self.program)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True,
+            message=f"Prototype set for {func.getSymbol().getName(True)}: {prototype}",
+        )
+
+    @handle_exceptions
+    def set_data_type_at(self, address: str, type_name: str) -> MutationResult:
+        """Apply a data type at a given address.
+
+        Args:
+            address: The address to apply the type at.
+            type_name: Name of the data type to apply.
+        """
+        af = self.program.getAddressFactory()
+        addr = af.getAddress(address.replace("0x", ""))
+        if addr is None:
+            raise ValueError(f"Invalid address: {address}")
+
+        dt = self._resolve_data_type(type_name)
+
+        listing = self.program.getListing()
+        tid = self.program.startTransaction("Set data type")
+        try:
+            listing.clearCodeUnits(addr, addr.add(dt.getLength() - 1), False)
+            listing.createData(addr, dt)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True,
+            message=f"Applied type '{type_name}' at {addr}",
+        )
+
+    @handle_exceptions
+    def set_local_variable_type(
+        self, function_name_or_address: str, var_name: str, type_name: str
+    ) -> MutationResult:
+        """Set the data type of a local variable via decompilation.
+
+        Args:
+            function_name_or_address: Function containing the variable.
+            var_name: Name of the variable to retype.
+            type_name: New data type name.
+        """
+        from ghidra.app.decompiler import DecompileResults
+        from ghidra.program.model.pcode import HighFunctionDBUtil
+        from ghidra.program.model.symbol import SourceType
+        from ghidra.util.task import ConsoleTaskMonitor
+
+        func = self.find_function(function_name_or_address)
+        monitor = ConsoleTaskMonitor()
+        result: DecompileResults = self.decompiler.decompileFunction(func, 0, monitor)
+
+        if result.getErrorMessage() != "":
+            raise ValueError(f"Decompile failed: {result.getErrorMessage()}")
+
+        high_func = result.getHighFunction()
+        if high_func is None:
+            raise ValueError("Could not obtain high function from decompilation.")
+
+        lsm = high_func.getLocalSymbolMap()
+        target_sym = None
+        for sym in lsm.getSymbols():
+            if sym.getName() == var_name:
+                target_sym = sym
+                break
+
+        if target_sym is None:
+            available = [sym.getName() for sym in lsm.getSymbols()]
+            raise ValueError(f"Variable '{var_name}' not found. Available: {available}")
+
+        dt = self._resolve_data_type(type_name)
+
+        tid = self.program.startTransaction("Set local variable type")
+        try:
+            HighFunctionDBUtil.updateDBVariable(
+                target_sym, var_name, dt, SourceType.USER_DEFINED
+            )
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True,
+            message=f"Set type of '{var_name}' to '{type_name}' in {func.getSymbol().getName(True)}",
+        )
+
+    # -----------------------------------------------------------------------
+    # Tier 2 — Advanced modification tools
+    # -----------------------------------------------------------------------
+
+    @handle_exceptions
+    def write_bytes(
+        self,
+        address: str,
+        hex_data: str,
+        dry_run: bool = False,
+    ) -> WriteBytesResult:
+        """Write bytes to memory at a given address.
+
+        Args:
+            address: Target address.
+            hex_data: Hex string of bytes to write (e.g. "90 90 90" or "909090").
+            dry_run: If True, only report what would change, don't write.
+        """
+        clean = hex_data.replace(" ", "")
+        if len(clean) % 2 != 0:
+            raise ValueError("Hex data must have even number of hex characters.")
+
+        new_data = bytes.fromhex(clean)
+        if len(new_data) == 0:
+            raise ValueError("No bytes to write.")
+        if len(new_data) > 8192:
+            raise ValueError("Cannot write more than 8192 bytes at once.")
+
+        af = self.program.getAddressFactory()
+        addr = af.getAddress(address.replace("0x", ""))
+        if addr is None:
+            raise ValueError(f"Invalid address: {address}")
+
+        mem = self.program.getMemory()
+        if not mem.contains(addr):
+            raise ValueError(f"Address {address} is not in mapped memory.")
+
+        # Read old bytes for undo information
+        old_result = self.read_bytes(str(addr), len(new_data))
+        old_hex = old_result.data
+
+        if not dry_run:
+            from jpype import JByte
+            j_bytes = JByte[len(new_data)]  # type: ignore
+            for i, b in enumerate(new_data):
+                j_bytes[i] = JByte(b if b < 128 else b - 256)  # type: ignore
+
+            tid = self.program.startTransaction("Write bytes")
+            try:
+                mem.setBytes(addr, j_bytes)
+                self.program.endTransaction(tid, True)
+            except Exception as e:
+                self.program.endTransaction(tid, False)
+                raise e
+
+        return WriteBytesResult(
+            address=str(addr),
+            size=len(new_data),
+            old_bytes=old_hex,
+            new_bytes=clean.lower(),
+            dry_run=dry_run,
+        )
+
+    @handle_exceptions
+    def patch_instruction(
+        self, address: str, assembly: str
+    ) -> PatchInstructionResult:
+        """Assemble an instruction at the given address, replacing existing bytes.
+
+        Args:
+            address: Address to patch.
+            assembly: Assembly instruction string (e.g. "NOP", "MOV EAX, 0x1").
+        """
+        from ghidra.app.plugin.assembler import Assemblers
+
+        af = self.program.getAddressFactory()
+        addr = af.getAddress(address.replace("0x", ""))
+        if addr is None:
+            raise ValueError(f"Invalid address: {address}")
+
+        asm = Assemblers.getAssembler(self.program)
+
+        # Read old bytes (estimate: read 16 bytes, more than any single instruction)
+        listing = self.program.getListing()
+        old_insn = listing.getInstructionAt(addr)
+        old_len = int(old_insn.getLength()) if old_insn else 16
+        old_result = self.read_bytes(str(addr), old_len)
+
+        tid = self.program.startTransaction("Patch instruction")
+        try:
+            result = asm.assemble(addr, assembly)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        # Read new bytes
+        new_insn = listing.getInstructionAt(addr)
+        new_len = int(new_insn.getLength()) if new_insn else old_len
+        new_result = self.read_bytes(str(addr), new_len)
+
+        return PatchInstructionResult(
+            address=str(addr),
+            old_bytes=old_result.data[:old_len * 2],
+            new_bytes=new_result.data[:new_len * 2],
+            instruction=assembly,
+        )
+
+    @handle_exceptions
+    def create_struct(self, name: str, fields_definition: str | None = None, size: int = 0) -> MutationResult:
+        """Create a new structure data type.
+
+        Args:
+            name: Structure name (can include category, e.g. "/my_structs/MyStruct").
+            fields_definition: Optional C-style struct definition, e.g.
+                "int field1; char field2[16]; void *next;"
+            size: Initial size if no fields_definition provided. 0 = auto.
+        """
+        from ghidra.program.model.data import (
+            CategoryPath,
+            DataTypeConflictHandler,
+            StructureDataType,
+        )
+
+        dtm = self.program.getDataTypeManager()
+
+        # Parse category from name
+        if "/" in name:
+            last_slash = name.rfind("/")
+            cat_path = CategoryPath(name[:last_slash] if name[:last_slash] else "/")
+            struct_name = name[last_slash + 1:]
+        else:
+            cat_path = CategoryPath("/")
+            struct_name = name
+
+        tid = self.program.startTransaction("Create struct")
+        try:
+            if fields_definition:
+                # Parse C fields using CParser
+                c_text = f"typedef struct {struct_name} {{ {fields_definition} }} {struct_name};"
+                from ghidra.app.util.cparser import CParser
+                parser = CParser(dtm)
+                parsed_dt = parser.parse(c_text)
+                dtm.addDataType(parsed_dt, DataTypeConflictHandler.REPLACE_HANDLER)
+            else:
+                struct_dt = StructureDataType(cat_path, struct_name, size)
+                dtm.addDataType(struct_dt, DataTypeConflictHandler.REPLACE_HANDLER)
+
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True, message=f"Structure '{struct_name}' created."
+        )
+
+    @handle_exceptions
+    def modify_struct(self, name: str, fields_definition: str) -> MutationResult:
+        """Modify an existing structure by replacing its fields.
+
+        Args:
+            name: Structure name to modify.
+            fields_definition: New C-style field definitions to replace existing fields.
+        """
+        from ghidra.program.model.data import (
+            DataTypeConflictHandler,
+            Composite,
+        )
+
+        dt = self._resolve_data_type(name)
+        if not isinstance(dt, Composite):
+            raise ValueError(f"'{name}' is not a composite (struct/union) type.")
+
+        dtm = self.program.getDataTypeManager()
+        struct_name = dt.getName()
+
+        tid = self.program.startTransaction("Modify struct")
+        try:
+            c_text = f"typedef struct {struct_name} {{ {fields_definition} }} {struct_name};"
+            from ghidra.app.util.cparser import CParser
+            parser = CParser(dtm)
+            parsed_dt = parser.parse(c_text)
+            dtm.addDataType(parsed_dt, DataTypeConflictHandler.REPLACE_HANDLER)
+            self.program.endTransaction(tid, True)
+        except Exception as e:
+            self.program.endTransaction(tid, False)
+            raise e
+
+        return MutationResult(
+            success=True, message=f"Structure '{struct_name}' modified."
+        )
+
+    # -----------------------------------------------------------------------
+    # Tier 3 — Agent orchestration
+    # -----------------------------------------------------------------------
+
+    @handle_exceptions
+    def list_all_functions_brief(self) -> list[FunctionListItem]:
+        """Return a compact list of ALL functions (name, addr, size) for bulk processing."""
+        fm = self.program.getFunctionManager()
+        functions = fm.getFunctions(True)
+        results: list[FunctionListItem] = []
+        for func in functions:
+            if func.isExternal():
+                continue
+            body = func.getBody()
+            size = int(body.getNumAddresses()) if body else 0
+            results.append(
+                FunctionListItem(
+                    name=func.getSymbol().getName(True),
+                    address=str(func.getEntryPoint()),
+                    size=size,
+                )
+            )
+        return results
+
+    @handle_exceptions
+    def save_project(self) -> MutationResult:
+        """Save the current program to the Ghidra project."""
+        self.program_info.program.getDomainFile().save(None)
+        return MutationResult(
+            success=True,
+            message=f"Project saved for {self.program_info.name}",
         )

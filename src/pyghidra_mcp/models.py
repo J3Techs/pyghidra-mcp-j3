@@ -210,3 +210,207 @@ class CallGraphResult(BaseModel):
     )
     graph: str = Field(..., description="The MermaidJS markdown string for the call graph.")
     mermaid_url: str = Field(..., description="The MermaidJS image url")
+
+
+# ---------------------------------------------------------------------------
+# New models for GhidrAssist-equivalent tools
+# ---------------------------------------------------------------------------
+
+
+class FunctionListItem(BaseModel):
+    """Brief function entry for list/pagination."""
+
+    name: str = Field(..., description="Function name (fully qualified).")
+    address: str = Field(..., description="Entry point address.")
+    size: int = Field(..., description="Function body size in bytes.")
+
+
+class FunctionListResult(BaseModel):
+    """Paginated list of functions."""
+
+    functions: list[FunctionListItem] = Field(..., description="List of functions.")
+    total: int = Field(..., description="Total number of matching functions.")
+    offset: int = Field(0, description="Offset used for pagination.")
+    limit: int = Field(100, description="Limit used for pagination.")
+
+
+class ParameterInfo(BaseModel):
+    """Function parameter descriptor."""
+
+    name: str = Field(..., description="Parameter name.")
+    data_type: str = Field(..., description="Data type of the parameter.")
+    ordinal: int = Field(..., description="Parameter ordinal position.")
+    storage: str = Field(..., description="Storage location (register/stack).")
+
+
+class FunctionInfo(BaseModel):
+    """Detailed information about a single function."""
+
+    name: str = Field(..., description="Fully qualified function name.")
+    entry_address: str = Field(..., description="Entry point address.")
+    size: int = Field(..., description="Function body size in bytes.")
+    signature: str = Field(..., description="Full function signature.")
+    calling_convention: str | None = Field(None, description="Calling convention name.")
+    return_type: str = Field(..., description="Return type as string.")
+    parameters: list[ParameterInfo] = Field(..., description="Function parameters.")
+    is_thunk: bool = Field(..., description="True if this is a thunk function.")
+    is_external: bool = Field(..., description="True if this is an external function.")
+    caller_count: int = Field(..., description="Number of functions calling this function.")
+    callee_count: int = Field(..., description="Number of functions called by this function.")
+    namespace: str = Field(..., description="Namespace of the function.")
+
+
+class ByteSearchMatch(BaseModel):
+    """A single byte-pattern match."""
+
+    address: str = Field(..., description="Address where the pattern was found.")
+
+
+class ByteSearchResult(BaseModel):
+    """Result of a byte-pattern search."""
+
+    pattern: str = Field(..., description="The hex pattern that was searched for.")
+    matches: list[ByteSearchMatch] = Field(..., description="List of matching addresses.")
+    total: int = Field(..., description="Total number of matches found.")
+
+
+class BasicBlockInfo(BaseModel):
+    """A single basic block in a function's CFG."""
+
+    start: str = Field(..., description="Start address of the block.")
+    end: str = Field(..., description="End address of the block (exclusive).")
+    size: int = Field(..., description="Size of the block in bytes.")
+    successors: list[str] = Field(..., description="Addresses of successor blocks.")
+    predecessors: list[str] = Field(..., description="Addresses of predecessor blocks.")
+
+
+class BasicBlocksResult(BaseModel):
+    """CFG basic blocks for a function."""
+
+    function_name: str = Field(..., description="Name of the function.")
+    entry_address: str = Field(..., description="Entry point address of the function.")
+    blocks: list[BasicBlockInfo] = Field(..., description="List of basic blocks.")
+    total_blocks: int = Field(..., description="Total number of blocks.")
+
+
+class SegmentInfo(BaseModel):
+    """Memory segment / block descriptor."""
+
+    name: str = Field(..., description="Segment name.")
+    start: str = Field(..., description="Start address.")
+    end: str = Field(..., description="End address.")
+    size: int = Field(..., description="Segment size in bytes.")
+    read: bool = Field(..., description="Readable.")
+    write: bool = Field(..., description="Writable.")
+    execute: bool = Field(..., description="Executable.")
+    initialized: bool = Field(..., description="Contains initialized data.")
+
+
+class SegmentListResult(BaseModel):
+    """List of memory segments."""
+
+    segments: list[SegmentInfo] = Field(..., description="List of memory segments.")
+
+
+class DataTypeFieldInfo(BaseModel):
+    """Field within a composite data type (struct/union)."""
+
+    name: str | None = Field(None, description="Field name.")
+    data_type: str = Field(..., description="Data type of the field.")
+    offset: int = Field(..., description="Offset within the structure.")
+    size: int = Field(..., description="Size in bytes.")
+    comment: str | None = Field(None, description="Field comment.")
+
+
+class EnumValueInfo(BaseModel):
+    """Value within an enum data type."""
+
+    name: str = Field(..., description="Enum constant name.")
+    value: int = Field(..., description="Numeric value.")
+
+
+class DataTypeInfo(BaseModel):
+    """Detailed data type information."""
+
+    name: str = Field(..., description="Data type name.")
+    category: str = Field(..., description="Category path.")
+    kind: str = Field(..., description="Kind: struct, union, enum, typedef, pointer, etc.")
+    size: int = Field(..., description="Size in bytes (-1 if variable).")
+    description: str | None = Field(None, description="Data type description.")
+    fields: list[DataTypeFieldInfo] | None = Field(
+        None, description="Fields for struct/union types."
+    )
+    enum_values: list[EnumValueInfo] | None = Field(
+        None, description="Values for enum types."
+    )
+    typedef_base: str | None = Field(
+        None, description="Base type for typedef types."
+    )
+
+
+class DataTypeListItem(BaseModel):
+    """Brief data type entry for listing."""
+
+    name: str = Field(..., description="Data type name.")
+    category: str = Field(..., description="Category path.")
+    kind: str = Field(..., description="Kind: struct, union, enum, typedef, etc.")
+    size: int = Field(..., description="Size in bytes.")
+
+
+class DataTypeListResult(BaseModel):
+    """Paginated list of data types."""
+
+    data_types: list[DataTypeListItem] = Field(..., description="List of data types.")
+    total: int = Field(..., description="Total number of matching data types.")
+
+
+class BookmarkInfo(BaseModel):
+    """A Ghidra bookmark."""
+
+    address: str = Field(..., description="Address of the bookmark.")
+    type: str = Field(..., description="Bookmark type (e.g. Note, Info, Warning, Error, Analysis).")
+    category: str = Field(..., description="Bookmark category.")
+    comment: str = Field(..., description="Bookmark comment.")
+
+
+class BookmarkListResult(BaseModel):
+    """List of bookmarks."""
+
+    bookmarks: list[BookmarkInfo] = Field(..., description="List of bookmarks.")
+    total: int = Field(..., description="Total number of bookmarks.")
+
+
+class CommentType(str, Enum):
+    """Ghidra comment types."""
+
+    EOL = "EOL"
+    PRE = "PRE"
+    POST = "POST"
+    PLATE = "PLATE"
+    REPEATABLE = "REPEATABLE"
+
+
+class MutationResult(BaseModel):
+    """Generic result for write/mutation operations."""
+
+    success: bool = Field(..., description="Whether the operation succeeded.")
+    message: str = Field(..., description="Human-readable result message.")
+
+
+class WriteBytesResult(BaseModel):
+    """Result of write_bytes operation."""
+
+    address: str = Field(..., description="Address where bytes were written.")
+    size: int = Field(..., description="Number of bytes written.")
+    old_bytes: str = Field(..., description="Original bytes as hex string (for undo).")
+    new_bytes: str = Field(..., description="New bytes as hex string.")
+    dry_run: bool = Field(..., description="True if this was a dry-run (no actual write).")
+
+
+class PatchInstructionResult(BaseModel):
+    """Result of patch_instruction operation."""
+
+    address: str = Field(..., description="Address where instruction was assembled.")
+    old_bytes: str = Field(..., description="Original bytes as hex string.")
+    new_bytes: str = Field(..., description="Assembled instruction bytes as hex string.")
+    instruction: str = Field(..., description="The assembly instruction that was written.")

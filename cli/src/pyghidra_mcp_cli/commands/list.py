@@ -107,3 +107,62 @@ def list_exports(ctx: click.Context, binary_name: str, query: str, offset: int, 
         run_async(run())
     except (asyncio.exceptions.CancelledError, Exception) as e:
         handle_command_error(e, ctx)
+
+
+@list_cmd.command(name="functions")
+@binary_option
+@click.option("-q", "--query", default=None, help="Filter by name.")
+@click.option("-m", "--mode", type=click.Choice(["substring", "wildcard", "regex"]),
+              default="substring", help="Match mode.")
+@click.option("-o", "--offset", type=int, default=0, help="Offset for pagination.")
+@click.option("-l", "--limit", type=int, default=100, help="Maximum results to return.")
+@click.option("--thunks/--no-thunks", default=False, help="Include thunk functions.")
+@click.option("--externals/--no-externals", default=False, help="Include external functions.")
+@click.pass_context
+def list_functions_cmd(ctx: click.Context, binary_name: str, query: str | None,
+                       mode: str, offset: int, limit: int, thunks: bool, externals: bool) -> None:
+    """List functions in a binary with optional filtering."""
+
+    client = PyGhidraMcpClient(
+        host=ctx.obj["HOST"],
+        port=ctx.obj["PORT"],
+    )
+
+    async def run():
+        async with client:
+            result = await client.list_functions(
+                binary_name, query=query, match_mode=mode, offset=offset,
+                limit=limit, include_thunks=thunks, include_externals=externals,
+            )
+            format_output(result, ctx.obj["OUTPUT_FORMAT"], ctx.obj["VERBOSE"])
+
+    try:
+        from ..utils import run_async
+
+        run_async(run())
+    except (asyncio.exceptions.CancelledError, Exception) as e:
+        handle_command_error(e, ctx)
+
+
+@list_cmd.command(name="segments")
+@binary_option
+@click.pass_context
+def list_segments_cmd(ctx: click.Context, binary_name: str) -> None:
+    """List memory segments in a binary."""
+
+    client = PyGhidraMcpClient(
+        host=ctx.obj["HOST"],
+        port=ctx.obj["PORT"],
+    )
+
+    async def run():
+        async with client:
+            result = await client.list_segments(binary_name)
+            format_output(result, ctx.obj["OUTPUT_FORMAT"], ctx.obj["VERBOSE"])
+
+    try:
+        from ..utils import run_async
+
+        run_async(run())
+    except (asyncio.exceptions.CancelledError, Exception) as e:
+        handle_command_error(e, ctx)

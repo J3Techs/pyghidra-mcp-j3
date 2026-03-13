@@ -371,3 +371,266 @@ class PyGhidraMcpClient:
             {"binary_name": binary_name},
         )
         return self._extract_result(result)
+
+    # ------------------------------------------------------------------
+    # New tools
+    # ------------------------------------------------------------------
+
+    async def list_functions(
+        self,
+        binary_name: str,
+        query: str | None = None,
+        match_mode: str = "substring",
+        offset: int = 0,
+        limit: int = 100,
+        include_thunks: bool = False,
+        include_externals: bool = False,
+    ) -> dict[str, Any]:
+        """List functions with optional filtering."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        args: dict[str, Any] = {"binary_name": binary_name, "offset": offset, "limit": limit,
+                                 "match_mode": match_mode, "include_thunks": include_thunks,
+                                 "include_externals": include_externals}
+        if query is not None:
+            args["query"] = query
+        result = await self._session.call_tool("list_functions", args)
+        return self._extract_result(result)
+
+    async def get_function_info(self, binary_name: str, name_or_address: str) -> dict[str, Any]:
+        """Get detailed function info."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool(
+            "get_function_info", {"binary_name": binary_name, "name_or_address": name_or_address}
+        )
+        return self._extract_result(result)
+
+    async def search_bytes(
+        self, binary_name: str, hex_pattern: str, max_results: int = 100,
+        address_range_start: str | None = None, address_range_end: str | None = None,
+    ) -> dict[str, Any]:
+        """Search for byte pattern."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        args: dict[str, Any] = {"binary_name": binary_name, "hex_pattern": hex_pattern,
+                                 "max_results": max_results}
+        if address_range_start:
+            args["address_range_start"] = address_range_start
+        if address_range_end:
+            args["address_range_end"] = address_range_end
+        result = await self._session.call_tool("search_bytes", args)
+        return self._extract_result(result)
+
+    async def get_basic_blocks(self, binary_name: str, name_or_address: str) -> dict[str, Any]:
+        """Get CFG basic blocks."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool(
+            "get_basic_blocks", {"binary_name": binary_name, "name_or_address": name_or_address}
+        )
+        return self._extract_result(result)
+
+    async def list_segments(self, binary_name: str) -> dict[str, Any]:
+        """List memory segments."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("list_segments", {"binary_name": binary_name})
+        return self._extract_result(result)
+
+    async def list_data_types(
+        self, binary_name: str, query: str | None = None, category: str | None = None,
+        offset: int = 0, limit: int = 100,
+    ) -> dict[str, Any]:
+        """List data types."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        args: dict[str, Any] = {"binary_name": binary_name, "offset": offset, "limit": limit}
+        if query:
+            args["query"] = query
+        if category:
+            args["category"] = category
+        result = await self._session.call_tool("list_data_types", args)
+        return self._extract_result(result)
+
+    async def get_data_type(self, binary_name: str, type_name: str) -> dict[str, Any]:
+        """Get data type details."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool(
+            "get_data_type", {"binary_name": binary_name, "type_name": type_name}
+        )
+        return self._extract_result(result)
+
+    async def list_bookmarks(
+        self, binary_name: str, bookmark_type: str | None = None,
+        offset: int = 0, limit: int = 100,
+    ) -> dict[str, Any]:
+        """List bookmarks."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        args: dict[str, Any] = {"binary_name": binary_name, "offset": offset, "limit": limit}
+        if bookmark_type:
+            args["bookmark_type"] = bookmark_type
+        result = await self._session.call_tool("list_bookmarks", args)
+        return self._extract_result(result)
+
+    async def add_bookmark(
+        self, binary_name: str, address: str, bookmark_type: str = "Note",
+        category: str = "", comment: str = "",
+    ) -> dict[str, Any]:
+        """Add a bookmark."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("add_bookmark", {
+            "binary_name": binary_name, "address": address,
+            "bookmark_type": bookmark_type, "category": category, "comment": comment,
+        })
+        return self._extract_result(result)
+
+    async def delete_bookmark(
+        self, binary_name: str, address: str, bookmark_type: str = "Note", category: str = "",
+    ) -> dict[str, Any]:
+        """Delete a bookmark."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("delete_bookmark", {
+            "binary_name": binary_name, "address": address,
+            "bookmark_type": bookmark_type, "category": category,
+        })
+        return self._extract_result(result)
+
+    async def rename_function(
+        self, binary_name: str, name_or_address: str, new_name: str
+    ) -> dict[str, Any]:
+        """Rename a function."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("rename_function", {
+            "binary_name": binary_name, "name_or_address": name_or_address, "new_name": new_name,
+        })
+        return self._extract_result(result)
+
+    async def rename_variable(
+        self, binary_name: str, function_name_or_address: str,
+        old_var_name: str, new_var_name: str,
+    ) -> dict[str, Any]:
+        """Rename a variable."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("rename_variable", {
+            "binary_name": binary_name, "function_name_or_address": function_name_or_address,
+            "old_var_name": old_var_name, "new_var_name": new_var_name,
+        })
+        return self._extract_result(result)
+
+    async def set_comment(
+        self, binary_name: str, address: str, comment: str,
+        comment_type: str = "EOL", function_comment: bool = False,
+    ) -> dict[str, Any]:
+        """Set a comment."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("set_comment", {
+            "binary_name": binary_name, "address": address, "comment": comment,
+            "comment_type": comment_type, "function_comment": function_comment,
+        })
+        return self._extract_result(result)
+
+    async def set_function_prototype(
+        self, binary_name: str, name_or_address: str, prototype: str
+    ) -> dict[str, Any]:
+        """Set function prototype."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("set_function_prototype", {
+            "binary_name": binary_name, "name_or_address": name_or_address, "prototype": prototype,
+        })
+        return self._extract_result(result)
+
+    async def set_data_type(
+        self, binary_name: str, address: str, type_name: str
+    ) -> dict[str, Any]:
+        """Set data type at address."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("set_data_type", {
+            "binary_name": binary_name, "address": address, "type_name": type_name,
+        })
+        return self._extract_result(result)
+
+    async def set_local_variable_type(
+        self, binary_name: str, function_name_or_address: str,
+        var_name: str, type_name: str,
+    ) -> dict[str, Any]:
+        """Set local variable type."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("set_local_variable_type", {
+            "binary_name": binary_name, "function_name_or_address": function_name_or_address,
+            "var_name": var_name, "type_name": type_name,
+        })
+        return self._extract_result(result)
+
+    async def write_bytes(
+        self, binary_name: str, address: str, hex_data: str, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Write bytes to memory."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("write_bytes", {
+            "binary_name": binary_name, "address": address,
+            "hex_data": hex_data, "dry_run": dry_run,
+        })
+        return self._extract_result(result)
+
+    async def patch_instruction(
+        self, binary_name: str, address: str, assembly: str
+    ) -> dict[str, Any]:
+        """Patch an instruction."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("patch_instruction", {
+            "binary_name": binary_name, "address": address, "assembly": assembly,
+        })
+        return self._extract_result(result)
+
+    async def create_struct(
+        self, binary_name: str, name: str,
+        fields_definition: str | None = None, size: int = 0,
+    ) -> dict[str, Any]:
+        """Create a struct."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        args: dict[str, Any] = {"binary_name": binary_name, "name": name, "size": size}
+        if fields_definition:
+            args["fields_definition"] = fields_definition
+        result = await self._session.call_tool("create_struct", args)
+        return self._extract_result(result)
+
+    async def modify_struct(
+        self, binary_name: str, name: str, fields_definition: str
+    ) -> dict[str, Any]:
+        """Modify a struct."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("modify_struct", {
+            "binary_name": binary_name, "name": name, "fields_definition": fields_definition,
+        })
+        return self._extract_result(result)
+
+    async def list_all_functions_brief(self, binary_name: str) -> dict[str, Any]:
+        """Get compact list of all functions."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool(
+            "list_all_functions_brief", {"binary_name": binary_name}
+        )
+        return self._extract_result(result)
+
+    async def save_project(self, binary_name: str) -> dict[str, Any]:
+        """Save project."""
+        if not self._connected:
+            raise ClientError("Not connected")
+        result = await self._session.call_tool("save_project", {"binary_name": binary_name})
+        return self._extract_result(result)

@@ -26,7 +26,29 @@ Prerequisites:
 import click
 
 from . import __version__
-from .commands import callgraph, decompile, delete, import_cmd, metadata, read, search, xref
+from .commands import (
+    basic_blocks,
+    bookmarks,
+    callgraph,
+    comment,
+    data_types,
+    decompile,
+    delete,
+    functions,
+    import_cmd,
+    metadata,
+    patch,
+    prototype,
+    read,
+    rename,
+    save,
+    search,
+    segments,
+    set_type,
+    struct,
+    write_bytes,
+    xref,
+)
 from .commands import list as list_mod
 
 SERVER_NOT_RUNNING_ERROR = """Error: Cannot connect to pyghidra-mcp server.
@@ -142,7 +164,7 @@ def cli(
     ctx.obj["OUTPUT_FORMAT"] = output_format
 
 
-# Register commands
+# Register commands — existing
 cli.add_command(decompile.decompile)
 cli.add_command(search.search)
 cli.add_command(list_mod.list_cmd)
@@ -152,6 +174,20 @@ cli.add_command(callgraph.callgraph)
 cli.add_command(import_cmd.import_cmd)
 cli.add_command(delete.delete)
 cli.add_command(metadata.metadata)
+# Register commands — new
+cli.add_command(functions.functions)
+cli.add_command(rename.rename)
+cli.add_command(comment.comment)
+cli.add_command(prototype.set_prototype)
+cli.add_command(set_type.set_type_cmd)
+cli.add_command(segments.segments)
+cli.add_command(data_types.data_types)
+cli.add_command(bookmarks.bookmarks)
+cli.add_command(basic_blocks.basic_blocks)
+cli.add_command(write_bytes.write_bytes_cmd)
+cli.add_command(patch.patch)
+cli.add_command(struct.struct)
+cli.add_command(save.save)
 
 
 if __name__ == "__main__":

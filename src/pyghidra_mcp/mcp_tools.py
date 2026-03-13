@@ -13,20 +13,33 @@ from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, ErrorData
 
 from pyghidra_mcp.context import PyGhidraContext
 from pyghidra_mcp.models import (
+    BasicBlocksResult,
+    BookmarkListResult,
+    ByteSearchResult,
     BytesReadResult,
     CallGraphDirection,
     CallGraphDisplayType,
     CallGraphResult,
     CodeSearchResults,
+    CommentType,
     CrossReferenceInfos,
+    DataTypeInfo,
+    DataTypeListResult,
     DecompiledFunction,
     ExportInfos,
+    FunctionInfo,
+    FunctionListItem,
+    FunctionListResult,
     ImportInfos,
+    MutationResult,
+    PatchInstructionResult,
     ProgramInfo,
     ProgramInfos,
     SearchMode,
+    SegmentListResult,
     StringSearchResults,
     SymbolSearchResults,
+    WriteBytesResult,
 )
 from pyghidra_mcp.tools import GhidraTools
 
@@ -421,3 +434,495 @@ def import_binary(binary_path: str, ctx: Context) -> str:
         f"Importing {binary_path} in the background."
         "When ready, it will appear analyzed in binary list."
     )
+
+
+# ---------------------------------------------------------------------------
+# Tier 1a — Read tools
+# ---------------------------------------------------------------------------
+
+
+@mcp_error_handler
+def list_functions(
+    binary_name: str,
+    ctx: Context,
+    query: str | None = None,
+    match_mode: str = "substring",
+    offset: int = 0,
+    limit: int = 100,
+    include_thunks: bool = False,
+    include_externals: bool = False,
+) -> FunctionListResult:
+    """List functions in a binary with optional filtering and pagination.
+
+    Supports three match modes:
+    - **substring**: Case-insensitive substring match (default).
+    - **wildcard**: Glob-style matching with * and ? wildcards.
+    - **regex**: Full regex matching.
+
+    Args:
+        binary_name: Name of the binary.
+        query: Optional filter string.
+        match_mode: 'substring', 'wildcard', or 'regex'.
+        offset: Number of results to skip.
+        limit: Maximum results to return.
+        include_thunks: Include thunk functions.
+        include_externals: Include external functions.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.list_functions(
+        query=query,
+        match_mode=match_mode,
+        offset=offset,
+        limit=limit,
+        include_thunks=include_thunks,
+        include_externals=include_externals,
+    )
+
+
+@mcp_error_handler
+def get_function_info(
+    binary_name: str, name_or_address: str, ctx: Context
+) -> FunctionInfo:
+    """Get detailed information about a specific function.
+
+    Returns entry address, size, parameters, calling convention, signature,
+    thunk/external status, and caller/callee counts.
+
+    Args:
+        binary_name: Name of the binary.
+        name_or_address: Function name or entry point address.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.get_function_info(name_or_address)
+
+
+@mcp_error_handler
+def search_bytes(
+    binary_name: str,
+    hex_pattern: str,
+    ctx: Context,
+    max_results: int = 100,
+    address_range_start: str | None = None,
+    address_range_end: str | None = None,
+) -> ByteSearchResult:
+    """Search for a hex byte pattern with optional ?? wildcards.
+
+    Examples: "48 89 5C ?? 08", "488B05", "90 90 ?? ?? FF 15"
+
+    Args:
+        binary_name: Name of the binary.
+        hex_pattern: Hex string with optional ?? wildcards (spaces optional).
+        max_results: Maximum matches to return.
+        address_range_start: Optional start address for search range.
+        address_range_end: Optional end address for search range.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.search_bytes(
+        hex_pattern=hex_pattern,
+        max_results=max_results,
+        address_range_start=address_range_start,
+        address_range_end=address_range_end,
+    )
+
+
+@mcp_error_handler
+def get_basic_blocks(
+    binary_name: str, name_or_address: str, ctx: Context
+) -> BasicBlocksResult:
+    """Get CFG basic blocks for a function.
+
+    Returns each block's start/end address, size, successors, and predecessors.
+
+    Args:
+        binary_name: Name of the binary.
+        name_or_address: Function name or entry point address.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.get_basic_blocks(name_or_address)
+
+
+@mcp_error_handler
+def list_segments(binary_name: str, ctx: Context) -> SegmentListResult:
+    """List all memory segments (blocks) in a binary.
+
+    Returns name, address range, size, and permission flags (R/W/X) for each segment.
+
+    Args:
+        binary_name: Name of the binary.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.list_segments()
+
+
+@mcp_error_handler
+def list_data_types(
+    binary_name: str,
+    ctx: Context,
+    query: str | None = None,
+    category: str | None = None,
+    offset: int = 0,
+    limit: int = 100,
+) -> DataTypeListResult:
+    """List data types in a binary, with optional name/category filtering.
+
+    Args:
+        binary_name: Name of the binary.
+        query: Filter by data type name (case-insensitive substring).
+        category: Filter by category path (case-insensitive substring).
+        offset: Number of results to skip.
+        limit: Maximum results to return.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.list_data_types(query=query, category=category, offset=offset, limit=limit)
+
+
+@mcp_error_handler
+def get_data_type(binary_name: str, type_name: str, ctx: Context) -> DataTypeInfo:
+    """Get detailed information about a specific data type.
+
+    Returns fields for structs/unions, values for enums, and base type for typedefs.
+
+    Args:
+        binary_name: Name of the binary.
+        type_name: Data type name or category path (e.g. "/MyCategory/MyStruct").
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.get_data_type(type_name)
+
+
+@mcp_error_handler
+def list_bookmarks(
+    binary_name: str,
+    ctx: Context,
+    bookmark_type: str | None = None,
+    offset: int = 0,
+    limit: int = 100,
+) -> BookmarkListResult:
+    """List bookmarks in a binary.
+
+    Args:
+        binary_name: Name of the binary.
+        bookmark_type: Optional filter by bookmark type (Note, Info, Warning, Error, Analysis).
+        offset: Number of results to skip.
+        limit: Maximum results to return.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.list_bookmarks(bookmark_type=bookmark_type, offset=offset, limit=limit)
+
+
+@mcp_error_handler
+def add_bookmark(
+    binary_name: str,
+    address: str,
+    ctx: Context,
+    bookmark_type: str = "Note",
+    category: str = "",
+    comment: str = "",
+) -> MutationResult:
+    """Add a bookmark at an address.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Address for the bookmark.
+        bookmark_type: Bookmark type (Note, Info, Warning, Error).
+        category: Bookmark category.
+        comment: Bookmark comment.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.add_bookmark(address=address, bookmark_type=bookmark_type, category=category, comment=comment)
+
+
+@mcp_error_handler
+def delete_bookmark(
+    binary_name: str,
+    address: str,
+    ctx: Context,
+    bookmark_type: str = "Note",
+    category: str = "",
+) -> MutationResult:
+    """Delete a bookmark at an address.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Address of the bookmark.
+        bookmark_type: Bookmark type to delete.
+        category: Bookmark category.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.delete_bookmark(address=address, bookmark_type=bookmark_type, category=category)
+
+
+# ---------------------------------------------------------------------------
+# Tier 1b — Write tools
+# ---------------------------------------------------------------------------
+
+
+@mcp_error_handler
+def rename_function(
+    binary_name: str, name_or_address: str, new_name: str, ctx: Context
+) -> MutationResult:
+    """Rename a function. Supports namespace::name syntax for the new name.
+
+    Args:
+        binary_name: Name of the binary.
+        name_or_address: Current function name or entry point address.
+        new_name: New name for the function (supports "Namespace::FuncName" syntax).
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.rename_function(name_or_address, new_name)
+
+
+@mcp_error_handler
+def rename_variable(
+    binary_name: str,
+    function_name_or_address: str,
+    old_var_name: str,
+    new_var_name: str,
+    ctx: Context,
+) -> MutationResult:
+    """Rename a local variable or parameter in a function.
+
+    Decompiles the function to find the variable's HighSymbol, then renames it.
+
+    Args:
+        binary_name: Name of the binary.
+        function_name_or_address: Function containing the variable.
+        old_var_name: Current variable name.
+        new_var_name: New variable name.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.rename_variable(function_name_or_address, old_var_name, new_var_name)
+
+
+@mcp_error_handler
+def set_comment(
+    binary_name: str,
+    address: str,
+    comment: str,
+    ctx: Context,
+    comment_type: CommentType = CommentType.EOL,
+    function_comment: bool = False,
+) -> MutationResult:
+    """Set a comment at an address or on a function.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Address (or function name/address for function plate comment).
+        comment: The comment text.
+        comment_type: EOL, PRE, POST, PLATE, or REPEATABLE.
+        function_comment: If True, set as function-level comment (ignores comment_type).
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.set_comment(
+        address=address,
+        comment=comment,
+        comment_type=comment_type,
+        function_comment=function_comment,
+    )
+
+
+@mcp_error_handler
+def set_function_prototype(
+    binary_name: str, name_or_address: str, prototype: str, ctx: Context
+) -> MutationResult:
+    """Set a function's signature from a C-style prototype.
+
+    Example: "int main(int argc, char **argv)"
+
+    Args:
+        binary_name: Name of the binary.
+        name_or_address: Function to modify.
+        prototype: C function prototype string.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.set_function_prototype(name_or_address, prototype)
+
+
+@mcp_error_handler
+def set_data_type(
+    binary_name: str, address: str, type_name: str, ctx: Context
+) -> MutationResult:
+    """Apply a data type at a given address.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Target address.
+        type_name: Data type name to apply.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.set_data_type_at(address, type_name)
+
+
+@mcp_error_handler
+def set_local_variable_type(
+    binary_name: str,
+    function_name_or_address: str,
+    var_name: str,
+    type_name: str,
+    ctx: Context,
+) -> MutationResult:
+    """Set the data type of a local variable or parameter in a function.
+
+    Args:
+        binary_name: Name of the binary.
+        function_name_or_address: Function containing the variable.
+        var_name: Variable name to retype.
+        type_name: New data type name.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.set_local_variable_type(function_name_or_address, var_name, type_name)
+
+
+# ---------------------------------------------------------------------------
+# Tier 2 — Advanced modification
+# ---------------------------------------------------------------------------
+
+
+@mcp_error_handler
+def write_bytes(
+    binary_name: str,
+    address: str,
+    hex_data: str,
+    ctx: Context,
+    dry_run: bool = False,
+) -> WriteBytesResult:
+    """Write raw bytes to memory at a specified address.
+
+    Returns old bytes (for undo) and new bytes. Use dry_run=True to preview changes.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Target address.
+        hex_data: Hex bytes to write (e.g. "90 90 90" or "909090").
+        dry_run: If True, only report what would change without writing.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.write_bytes(address=address, hex_data=hex_data, dry_run=dry_run)
+
+
+@mcp_error_handler
+def patch_instruction(
+    binary_name: str, address: str, assembly: str, ctx: Context
+) -> PatchInstructionResult:
+    """Assemble an instruction at a given address, replacing existing bytes.
+
+    Args:
+        binary_name: Name of the binary.
+        address: Address to patch.
+        assembly: Assembly instruction (e.g. "NOP", "MOV EAX, 0x1").
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.patch_instruction(address=address, assembly=assembly)
+
+
+@mcp_error_handler
+def create_struct(
+    binary_name: str,
+    name: str,
+    ctx: Context,
+    fields_definition: str | None = None,
+    size: int = 0,
+) -> MutationResult:
+    """Create a new structure data type.
+
+    Args:
+        binary_name: Name of the binary.
+        name: Structure name (can include category path, e.g. "/my_cat/MyStruct").
+        fields_definition: Optional C-style fields (e.g. "int x; char name[32]; void *next;").
+        size: Initial size in bytes if no fields_definition (0 = auto).
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.create_struct(name=name, fields_definition=fields_definition, size=size)
+
+
+@mcp_error_handler
+def modify_struct(
+    binary_name: str, name: str, fields_definition: str, ctx: Context
+) -> MutationResult:
+    """Modify an existing structure by replacing its field definitions.
+
+    Args:
+        binary_name: Name of the binary.
+        name: Structure name to modify.
+        fields_definition: New C-style field definitions to replace existing fields.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.modify_struct(name=name, fields_definition=fields_definition)
+
+
+# ---------------------------------------------------------------------------
+# Tier 3 — Agent orchestration
+# ---------------------------------------------------------------------------
+
+
+@mcp_error_handler
+def list_all_functions_brief(
+    binary_name: str, ctx: Context
+) -> list[FunctionListItem]:
+    """Get a compact list of ALL non-external functions for bulk processing.
+
+    Returns [{name, address, size}] for every function. Useful for job distribution
+    or building a complete function map.
+
+    Args:
+        binary_name: Name of the binary.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.list_all_functions_brief()
+
+
+@mcp_error_handler
+def save_project(binary_name: str, ctx: Context) -> MutationResult:
+    """Save the current program state to the Ghidra project.
+
+    Call this after batch modifications to persist changes to disk.
+
+    Args:
+        binary_name: Name of the binary to save.
+    """
+    pyghidra_context: PyGhidraContext = ctx.request_context.lifespan_context
+    program_info = pyghidra_context.get_program_info(binary_name)
+    tools = GhidraTools(program_info)
+    return tools.save_project()

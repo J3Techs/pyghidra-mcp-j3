@@ -56,6 +56,32 @@ mcp.tool()(mcp_tools.search_strings)
 mcp.tool()(mcp_tools.read_bytes)
 mcp.tool()(mcp_tools.gen_callgraph)
 mcp.tool()(mcp_tools.import_binary)
+# Tier 1a — Read tools
+mcp.tool()(mcp_tools.list_functions)
+mcp.tool()(mcp_tools.get_function_info)
+mcp.tool()(mcp_tools.search_bytes)
+mcp.tool()(mcp_tools.get_basic_blocks)
+mcp.tool()(mcp_tools.list_segments)
+mcp.tool()(mcp_tools.list_data_types)
+mcp.tool()(mcp_tools.get_data_type)
+mcp.tool()(mcp_tools.list_bookmarks)
+mcp.tool()(mcp_tools.add_bookmark)
+mcp.tool()(mcp_tools.delete_bookmark)
+# Tier 1b — Write tools
+mcp.tool()(mcp_tools.rename_function)
+mcp.tool()(mcp_tools.rename_variable)
+mcp.tool()(mcp_tools.set_comment)
+mcp.tool()(mcp_tools.set_function_prototype)
+mcp.tool()(mcp_tools.set_data_type)
+mcp.tool()(mcp_tools.set_local_variable_type)
+# Tier 2 — Advanced modification
+mcp.tool()(mcp_tools.write_bytes)
+mcp.tool()(mcp_tools.patch_instruction)
+mcp.tool()(mcp_tools.create_struct)
+mcp.tool()(mcp_tools.modify_struct)
+# Tier 3 — Agent orchestration
+mcp.tool()(mcp_tools.list_all_functions_brief)
+mcp.tool()(mcp_tools.save_project)
 
 
 def init_pyghidra_context(
